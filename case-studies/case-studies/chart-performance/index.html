@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Case study: improving chart rendering 3–4× in a trading platform prototype | Nishadi de Zoysa</title>
+<meta name="description" content="How a three-phase R&D project took live chart rendering from 15 FPS to 50–60 FPS at market open by moving drawing off the main thread with OffscreenCanvas, Web Workers and PixiJS.">
+<meta property="og:title" content="Improving chart rendering 3–4× in a trading platform prototype">
+<meta property="og:description" content="15 FPS → 50–60 FPS at market open: OffscreenCanvas, Web Workers and PixiJS.">
+<meta property="og:image" content="https://nishadide.github.io/case-studies/chart-performance/cover.png">
+<meta property="og:url" content="https://nishadide.github.io/case-studies/chart-performance/">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;800&family=JetBrains+Mono&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0b1530;--panel:#111e42;--line:#24345f;--text:#e2e8f0;--muted:#94a3b8;--accent:#60a5fa;--good:#4ade80;--bad:#f87171}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,system-ui,sans-serif;line-height:1.7;font-size:17px}
+a{color:var(--accent)}
+.top{border-bottom:1px solid var(--line);padding:16px 24px}
+.top a{text-decoration:none;font-weight:600;color:var(--text)}
+.top span{display:inline-block;background:#93c5fd;color:#0b1530;border-radius:6px;padding:2px 7px;margin-right:8px;font-weight:800}
+main{max-width:780px;margin:0 auto;padding:48px 24px 80px}
+.tag{color:#93c5fd;letter-spacing:3px;font-size:13px;font-weight:600;text-transform:uppercase}
+h1{font-size:40px;line-height:1.15;letter-spacing:-1px;margin:12px 0 24px}
+h2{font-size:26px;margin:56px 0 12px;letter-spacing:-.5px}
+h3{font-size:19px;margin:32px 0 8px}
+.hero{width:100%;border-radius:14px;border:1px solid var(--line);margin:8px 0 24px}
+.stats{display:flex;gap:16px;flex-wrap:wrap;margin:24px 0}
+.stat{flex:1;min-width:160px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 20px}
+.stat b{display:block;font-size:30px;font-weight:800}
+.stat small{color:var(--muted)}
+.bad{color:var(--bad)}.good{color:var(--good)}.acc{color:var(--accent)}
+table{width:100%;border-collapse:collapse;margin:16px 0;font-size:15px}
+th,td{border-bottom:1px solid var(--line);padding:10px 8px;text-align:left;vertical-align:top}
+th{color:var(--muted);font-weight:600}
+pre{background:#070e22;border:1px solid var(--line);border-radius:10px;padding:16px;overflow-x:auto;font-size:14px;line-height:1.55}
+code{font-family:'JetBrains Mono',monospace;font-size:.88em}
+p code,li code,td code{background:var(--panel);padding:1px 6px;border-radius:5px}
+figure{margin:24px 0}figure img{width:100%;border-radius:12px;background:#fff}
+figcaption{color:var(--muted);font-size:14px;margin-top:8px}
+.muted{color:var(--muted)}
+footer{border-top:1px solid var(--line);margin-top:64px;padding-top:24px;color:var(--muted);font-size:15px}
+@media(max-width:600px){h1{font-size:30px}body{font-size:16px}}
+</style>
+</head>
+<body>
+<div class="top"><a href="https://nishadide.github.io/"><span>NZ</span>Nishadi de Zoysa</a></div>
+<main>
+<div class="tag">Case study · Web performance</div>
+<h1>Improving chart rendering 3–4× in a trading platform prototype</h1>
+<img class="hero" src="cover.png" alt="15 FPS at market open to 50–60 FPS in the prototype">
+
+<h2>Summary</h2>
+<p>A three-phase R&amp;D project took live chart rendering from 15 FPS to 50–60 FPS at market open, a 3–4× improvement in the prototype, by moving chart drawing off the browser's main thread.</p>
+<div class="stats">
+<div class="stat"><b class="bad">15 FPS</b><small>at market open, before</small></div>
+<div class="stat"><b class="good">50–60 FPS</b><small>in the prototype</small></div>
+<div class="stat"><b class="acc">3 phases</b><small>of R&amp;D prototypes</small></div>
+</div>
+<ul>
+<li><strong>Problem:</strong> Pro Chart, the charting module in the Pro11 and Pro12 trading platforms, dropped from about 30 FPS to 15 FPS at high-volume market open, exactly when traders needed it most.</li>
+<li><strong>Root cause:</strong> chart drawing, live price updates and the rest of the UI all ran on one main thread and competed for it.</li>
+<li><strong>What I did:</strong> led three R&amp;D phases: drawing on an OffscreenCanvas inside a Web Worker, rendering charts with PixiJS, then combining the two so PixiJS draws candlesticks inside a worker.</li>
+<li><strong>Result:</strong> 50–60 FPS under the same market-open conditions, with the main thread kept free for order entry and live prices. I documented the findings and shared them in knowledge-transfer sessions.</li>
+</ul>
+<p><strong>Tech:</strong> JavaScript, Canvas API, OffscreenCanvas, Web Workers, PixiJS 7 (<code>@pixi/webworker</code>), Chrome DevTools Performance panel.</p>
+
+<h2>The problem</h2>
+<p>At market open, the busiest moment of the trading day, Pro Chart's frame rate halved from about 30 FPS to 15 FPS.</p>
+<p>Pro Chart is the candlestick charting module in DirectFN's Pro11 and Pro12 desktop trading platforms, used by brokers and banks across the Middle East and South Asia. At market open, prices change many times a second, so the chart redraws constantly. Traders also scroll, zoom and add drawing tools such as Fibonacci studies at the same time.</p>
+<p>At 15 FPS, scrolling stuttered and the chart lagged behind live prices. Worse, the rest of the screen, including order entry, slowed down with it.</p>
+
+<h2>Diagnosis</h2>
+<p>Profiling showed the cause wasn't slow drawing code but one overloaded thread: the browser's main thread was doing everything.</p>
+<ol>
+<li><strong>Profiled under load.</strong> I recorded the chart in the Chrome DevTools Performance panel during high-volume conditions and found long tasks blocking the main thread.</li>
+<li><strong>Isolated the drawing cost.</strong> I compared redraw times with few and many drawings on the chart, and separated canvas drawing from Ember re-rendering, to see which work was filling the frame budget.</li>
+<li><strong>Found the root cause.</strong> The Canvas API's 2D context runs on the main thread. Chart drawing, live price updates and the UI were all competing for that one thread, so every busy redraw delayed everything else.</li>
+</ol>
+<p>Making each redraw a little faster on the main thread wouldn't solve it, because drawing would still compete with live prices and order entry. The real fix was to <strong>move drawing off the main thread</strong>.</p>
+
+<h2>The R&amp;D phases</h2>
+<p>I ran the work as three small, separate prototypes, so each idea was proven before the next one built on it.</p>
+<table>
+<tr><th>Phase</th><th>Question</th><th>What I built</th><th>What I learned</th></tr>
+<tr><td>0. Option rejected</td><td>Can we just optimise redraws on the main thread?</td><td>Reviewed it against the profiling results</td><td>Rejected: drawing would still compete with live prices and order entry</td></tr>
+<tr><td>1. OffscreenCanvas in a Web Worker</td><td>Can chart drawing run on a separate thread?</td><td>A prototype that hands the page's canvas to a worker with <code>transferControlToOffscreen()</code></td><td>Yes: the worker can own the canvas, and the main thread stays free</td></tr>
+<tr><td>2. PixiJS</td><td>Can a faster renderer draw charts more efficiently than the 2D Canvas API?</td><td>Chart drawing with PixiJS, which uses the GPU through WebGL</td><td>PixiJS makes each frame cheaper to draw</td></tr>
+<tr><td>3. PixiJS inside a Web Worker</td><td>Can we get both benefits together?</td><td>PixiJS 7 running in a worker on an OffscreenCanvas, drawing 100 candlesticks and a price line from sample OHLC data</td><td>Both together gave the 50–60 FPS result</td></tr>
+</table>
+
+<h3>Phase 1: moving the canvas to a worker</h3>
+<p>First I researched the Canvas API and OffscreenCanvas: what can run in a worker, and what can't. For example, an <code>OffscreenCanvasRenderingContext2D</code> has no user-interface features such as <code>drawFocusIfNeeded</code>. Then I built the smallest possible proof:</p>
+<pre><code>// Main thread: hand control of the canvas to a worker
+const canvas = document.querySelector('canvas');
+const offscreen = canvas.transferControlToOffscreen();
+const worker = new Worker('worker.js');
+worker.postMessage({ msg: 'start', canvas: offscreen }, [offscreen]);
+
+// worker.js: all drawing happens here, off the main thread
+onmessage = (e) =&gt; {
+  const ctx = e.data.canvas.getContext('2d');
+  ctx.font = '30px serif';
+  ctx.fillText('Hello world', 0, 90);
+};</code></pre>
+<p>The canvas is <em>transferred</em>, not copied, so the worker owns it and the browser shows each frame the worker draws.</p>
+
+<h3>Phase 2: a faster renderer</h3>
+<p>Moving drawing to a worker frees the main thread, but each frame still costs the same to draw. PixiJS draws through WebGL on the GPU, so I tested it as a replacement for the 2D Canvas API for chart drawing.</p>
+
+<h3>Phase 3: PixiJS inside the worker</h3>
+<p>The final prototype combined both. The page creates the canvas and transfers it; the worker creates the PixiJS application on that canvas and draws the chart.</p>
+<pre><code>// worker.js
+importScripts('https://cdn.jsdelivr.net/npm/@pixi/webworker@7.2.4/dist/webworker.min.js');
+
+self.onmessage = (e) =&gt; {
+  const { width, height, resolution, view } = e.data;
+  const app = new PIXI.Application({ width, height, resolution, view });
+
+  const candles = new PIXI.Graphics();
+  let x = app.screen.width - 50;
+  for (const point of data.slice(0, 100)) {
+    x -= 14;
+    const rising = point.close &gt;= point.open;
+    candles.beginFill(rising ? 0x05ce2e : 0xe06666);
+    candles.drawRect(x, point.close, 10, (point.close - point.open) * 6);
+    candles.endFill();
+  }
+  app.stage.addChild(candles);
+  app.renderer.render(app.stage);
+};</code></pre>
+<p>I also stopped PixiJS's automatic ticker, so the worker only redraws when something changes instead of every frame.</p>
+<p><strong>The trade-off I had to solve:</strong> a worker has no DOM, so it can't receive mouse or touch events. Scrolling and dragging the chart need those events, so I started a design that forwards pointer events (down, move, up) from the main thread to the worker with <code>postMessage</code>, and the worker moves the chart, running the ticker only while a drag is in progress.</p>
+
+<h2>Architecture: before and after</h2>
+<figure><img src="diagram.png" alt="Before: chart drawing, live prices and the UI share the main thread at 15 FPS. Prototype: the canvas is transferred to a Web Worker where PixiJS draws the chart, reaching 50–60 FPS."><figcaption>Where chart drawing runs, before and in the prototype.</figcaption></figure>
+<p>Before, chart drawing shared one thread with live prices and the UI. In the prototype, the page transfers the canvas to a Web Worker once, and PixiJS draws there, so the main thread only handles prices, the UI and forwarding pointer events.</p>
+
+<h2>Results and what I learned</h2>
+<p>Under the same market-open conditions, the prototype rendered charts at 50–60 FPS instead of 15 FPS, a 3–4× improvement, while the main thread stayed free for order entry and live prices.</p>
+<table>
+<tr><th></th><th>Before</th><th>Prototype</th></tr>
+<tr><td>Frame rate at market open</td><td>15 FPS (about 30 FPS normally)</td><td>50–60 FPS</td></tr>
+<tr><td>Where chart drawing runs</td><td>Main thread, shared with the UI and live prices</td><td>A Web Worker, on an OffscreenCanvas</td></tr>
+<tr><td>Renderer</td><td>Canvas 2D API</td><td>PixiJS 7 (WebGL)</td></tr>
+</table>
+<p>I documented the findings from each phase and shared them with the team in knowledge-transfer sessions.</p>
+<h3>What I learned</h3>
+<ul>
+<li><strong>Measure before you optimise.</strong> Profiling showed the problem was thread contention, not slow code. Without that, I could have spent a long time tuning redraws that would never reach 60 FPS.</li>
+<li><strong>Fix the cause, not the symptom.</strong> Faster drawing on a busy thread is still drawing on a busy thread. Moving the work was the real fix.</li>
+<li><strong>Prove each idea separately.</strong> Three small prototypes made it clear what each technology added, and made the final combination low-risk.</li>
+<li><strong>Know the trade-offs.</strong> OffscreenCanvas needs browser support, and a worker can't receive input events directly, so interaction has to be designed in from the start.</li>
+</ul>
+<footer>Nishadi de Zoysa · Senior Frontend and Full-Stack Engineer · Melbourne<br><a href="https://nishadide.github.io/">← Back to portfolio</a></footer>
+</main>
+</body>
+</html>
