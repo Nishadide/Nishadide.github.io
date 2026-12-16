@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Case study: a configurable architecture for client-specific trading platforms | Nishadi de Zoysa</title>
+<meta name="description" content="How a base-plus-override configuration turned client-specific order screen changes into small configuration files across 5 order panels, 2 trading platforms and 10 broker and bank clients.">
+<meta property="og:title" content="Designing a configurable architecture for client-specific trading platforms">
+<meta property="og:description" content="Default fields plus a small override file per client, merged at runtime: 10 clients, 5 order panels, 2 platforms, one design.">
+<meta property="og:image" content="https://nishadide.github.io/case-studies/configurable-architecture/cover.png">
+<meta property="og:url" content="https://nishadide.github.io/case-studies/configurable-architecture/">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;800&family=JetBrains+Mono&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0b1530;--panel:#111e42;--line:#24345f;--text:#e2e8f0;--muted:#94a3b8;--accent:#60a5fa;--good:#4ade80;--bad:#f87171}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,system-ui,sans-serif;line-height:1.7;font-size:17px}
+a{color:var(--accent)}
+.top{border-bottom:1px solid var(--line);padding:16px 24px}
+.top a{text-decoration:none;font-weight:600;color:var(--text)}
+.top span{display:inline-block;background:#93c5fd;color:#0b1530;border-radius:6px;padding:2px 7px;margin-right:8px;font-weight:800}
+main{max-width:780px;margin:0 auto;padding:48px 24px 80px}
+.tag{color:#93c5fd;letter-spacing:3px;font-size:13px;font-weight:600;text-transform:uppercase}
+h1{font-size:40px;line-height:1.15;letter-spacing:-1px;margin:12px 0 24px}
+h2{font-size:26px;margin:56px 0 12px;letter-spacing:-.5px}
+h3{font-size:19px;margin:32px 0 8px}
+.hero{width:100%;border-radius:14px;border:1px solid var(--line);margin:8px 0 24px}
+.stats{display:flex;gap:16px;flex-wrap:wrap;margin:24px 0}
+.stat{flex:1;min-width:160px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 20px}
+.stat b{display:block;font-size:30px;font-weight:800}
+.stat small{color:var(--muted)}
+.bad{color:var(--bad)}.good{color:var(--good)}.acc{color:var(--accent)}
+table{width:100%;border-collapse:collapse;margin:16px 0;font-size:15px}
+th,td{border-bottom:1px solid var(--line);padding:10px 8px;text-align:left;vertical-align:top}
+th{color:var(--muted);font-weight:600}
+pre{background:#070e22;border:1px solid var(--line);border-radius:10px;padding:16px;overflow-x:auto;font-size:14px;line-height:1.55}
+code{font-family:'JetBrains Mono',monospace;font-size:.88em}
+p code,li code,td code{background:var(--panel);padding:1px 6px;border-radius:5px}
+figure{margin:24px 0}figure img{width:100%;border-radius:12px;background:#fff}
+figcaption{color:var(--muted);font-size:14px;margin-top:8px}
+.muted{color:var(--muted)}
+footer{border-top:1px solid var(--line);margin-top:64px;padding-top:24px;color:var(--muted);font-size:15px}
+@media(max-width:600px){h1{font-size:30px}body{font-size:16px}}
+</style>
+</head>
+<body>
+<div class="top"><a href="https://nishadide.github.io/"><span>NZ</span>Nishadi de Zoysa</a></div>
+<main>
+<div class="tag">Case study · Software architecture</div>
+<h1>Designing a configurable architecture for client-specific trading platforms</h1>
+<img class="hero" src="cover.png" alt="10 broker and bank clients, 5 order panels, 2 platforms, one design">
+
+<h2>Summary</h2>
+<p>I designed and developed a base-plus-override configuration that turned each client's custom order-screen fields from code changes into small configuration files, across 5 order panels, 2 platforms and 10 broker and bank clients.</p>
+<div class="stats">
+<div class="stat"><b class="acc">10</b><small>broker &amp; bank clients</small></div>
+<div class="stat"><b class="acc">5</b><small>order panels</small></div>
+<div class="stat"><b class="acc">2</b><small>platforms, one design</small></div>
+</div>
+<ul>
+<li><strong>Problem:</strong> DirectFN's Pro11 and DT6 trading platforms served 10 broker and bank clients in 5 countries from one shared codebase. Each client wanted different fields on the same order screens, and changing shared code for one client put every other client at risk.</li>
+<li><strong>Design:</strong> every order panel has one set of default fields. Each client has a separate override file that lists only the fields that differ. At runtime, the platform merges the two.</li>
+<li><strong>Result:</strong> client-specific changes became small configuration changes instead of code changes. Deliveries were faster, each client's changes were isolated and easier to test, and a change for one client couldn't break another client's screens.</li>
+</ul>
+<p><strong>My role:</strong> I designed the approach and built it across 5 order panels in both Pro11 and DT6.</p>
+<p><strong>Tech:</strong> JavaScript, configuration-driven UI, Ember.js, shared framework across Pro11 (desktop) and DT6 (Dealer Terminal).</p>
+
+<h2>The problem</h2>
+<p>One shared platform served 10 clients, and every client wanted its order screens to look different.</p>
+<p>DirectFN delivered Pro11 and DT6 to 10 broker and bank clients in Saudi Arabia, Kuwait, Bangladesh, Sri Lanka and Indonesia. Both platforms share one framework, and every client runs the same core product.</p>
+<p>The order screens are where traders place and confirm trades, and they were a common area for client customisation. Across 5 order panels (Order Summary, Order Main Detail, Order Confirmation, Symbol Information and Negotiated Advertisement), each client wanted different fields shown, hidden or changed to suit its market and its own rules.</p>
+<p>Changing those fields directly in shared code caused three problems:</p>
+<ul>
+<li><strong>Risk:</strong> a change for one client touched code every client used, so one client's request could break another client's screens.</li>
+<li><strong>Slow delivery:</strong> every small field change needed code changes, careful review and full regression testing.</li>
+<li><strong>Hard upgrades:</strong> client changes mixed into core code were hard to keep when the core moved on. A client release that had fallen more than a year behind the core needed days of careful merging to bring its customisations across.</li>
+</ul>
+
+<h2>The design</h2>
+<p>The core idea: keep one set of default fields per panel, and store each client's differences separately, so client changes never touch shared code.</p>
+<ol>
+<li><strong>Defaults:</strong> each order panel has one default field configuration, shared by every client. It defines which fields appear, their labels and their order.</li>
+<li><strong>Overrides:</strong> each client has a separate override file that lists only the fields that differ from the defaults. Everything a client doesn't mention stays as the default.</li>
+<li><strong>Merge at runtime:</strong> when a panel loads, the platform merges the client's overrides onto the defaults. Where a client has an override, it wins; everywhere else, the default is kept.</li>
+</ol>
+<p>Because Pro11 and DT6 share a framework, the same design worked on both platforms.</p>
+
+<h3>A simplified example</h3>
+<p>This is an illustration of the idea, not DirectFN's code. The defaults define five fields on the Order Summary panel:</p>
+<pre><code>const defaults = {
+  orderSummary: {
+    fields: {
+      symbol:   { visible: true, label: 'Symbol',   order: 1 },
+      side:     { visible: true, label: 'Side',     order: 2 },
+      quantity: { visible: true, label: 'Quantity', order: 3 },
+      price:    { visible: true, label: 'Price',    order: 4 },
+      validity: { visible: true, label: 'Validity', order: 5 },
+    },
+  },
+};</code></pre>
+<p>Client A wants to hide the Validity field and call Quantity "Volume". Its override file holds only those two differences:</p>
+<pre><code>const clientA = {
+  orderSummary: {
+    fields: {
+      validity: { visible: false },
+      quantity: { label: 'Volume' },
+    },
+  },
+};</code></pre>
+<p>A small recursive merge combines them. The override wins wherever it says something, and the defaults are never changed:</p>
+<pre><code>function mergeConfig(base, override = {}) {
+  const result = { ...base };
+  for (const [key, value] of Object.entries(override)) {
+    const isObject = value &amp;&amp; typeof value === 'object' &amp;&amp; !Array.isArray(value);
+    result[key] = isObject ? mergeConfig(base[key] ?? {}, value) : value;
+  }
+  return result;
+}
+
+const config = mergeConfig(defaults, clientA);
+// Client A sees: Symbol, Side, Volume, Price  (Validity hidden)
+// Every other client still sees the five default fields</code></pre>
+<p>The panel then draws whatever fields the merged configuration says are visible, in their configured order. Adding a new client means adding one small override file, not editing the panel.</p>
+
+<h2>How it fits together</h2>
+<figure><img src="diagram.png" alt="Default fields per panel and a client override file are merged at runtime, override wins, into Pro11 and DT6 order panels."><figcaption>Defaults plus a client override, merged into each client's order panels.</figcaption></figure>
+<p>Every client's order panel is built from the same two inputs: the shared defaults and that client's own override file. Only the override file differs between clients, so that's the only place a client change is made.</p>
+
+<h2>Results, trade-offs and what I learned</h2>
+<p>Client-specific changes became small configuration changes instead of code changes, so they were faster to deliver, easier to test and lower risk.</p>
+<table>
+<tr><th></th><th>Before</th><th>After</th></tr>
+<tr><td>A client asks for a field change</td><td>Edit shared panel code</td><td>Edit that client's override file</td></tr>
+<tr><td>Who could be affected</td><td>Every client on the platform</td><td>Only that client</td></tr>
+<tr><td>What to test</td><td>Every client's screens</td><td>That client's panel</td></tr>
+</table>
+<h3>Trade-offs to manage</h3>
+<p>A design like this moves complexity rather than removing it, so it needs care in a few places:</p>
+<ul>
+<li><strong>Defaults change too.</strong> If the core renames or removes a field that an override refers to, the override must be updated as well. Keeping field keys stable matters.</li>
+<li><strong>Overrides should stay small.</strong> If a client's override starts rewriting most of a panel, that's a sign the defaults or the panel itself need rethinking.</li>
+<li><strong>Visibility of the final result.</strong> Because a client's screen is built from two files, it helps to be able to see the merged configuration for any client when debugging.</li>
+</ul>
+<h3>What I learned</h3>
+<ul>
+<li><strong>Separate what changes from what doesn't.</strong> Client requests changed often; the panels themselves didn't. Splitting the two made both easier to work on.</li>
+<li><strong>Design for the next client, not just this one.</strong> Solving one request in code would have been quicker once. Solving it with configuration made every later request quicker.</li>
+<li><strong>Lower risk means faster delivery.</strong> When a change can only affect one client, it needs less testing and less sign-off, so it ships sooner.</li>
+</ul>
+<p>Also see: <a href="../chart-performance/">Case study: improving chart rendering 3–4× in a trading platform prototype</a></p>
+<footer>Nishadi de Zoysa · Senior Frontend and Full-Stack Engineer · Melbourne<br><a href="https://nishadide.github.io/">← Back to portfolio</a></footer>
+</main>
+</body>
+</html>
